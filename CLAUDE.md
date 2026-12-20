@@ -28,7 +28,7 @@ A Node.js CLI (`sugar`, npm package `dbt-sugar`) that serves a local web page wa
 | Command | `/review [base]` | `spec-reviewer` + `code-reviewer` in parallel, then `/lazy:lazy-review` |
 | Command | `/ship [subject]` | Verify, spec-guard, conventional commit, ask before push |
 | Command | `/test` | Check and unit tests with the coverage table |
-| Skill | `/verify`, `/ux-review`, `/release` | All checks; UI loop until SHIP; cut a release: collapse the spec, version bump, release notes from commits (you push, then create the GitHub release, which makes the `X.Y.Z` tag) |
+| Skill | `/verify`, `/ux-review`, `/release` | All checks; UI loop until SHIP; cut a release: collapse the spec, release notes from commits, then the GitHub release on your yes, which makes the `X.Y.Z` tag and publishes to npm (no version bump) |
 | Subagent | `spec-reviewer`, `code-reviewer`, `ux-reviewer`, `data-prober` | Read-only reviewers; `data-prober` measures real dbt output before a spec line depends on it |
 | Hook | PreToolUse `block-secrets`, `commit-guard`; PostToolUse `check-js`; Stop `spec-guard` | No secret files; one-line conventional commits; syntax after edits; contract moves with code |
 

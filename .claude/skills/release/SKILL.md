@@ -1,6 +1,6 @@
 ---
 name: release
-description: Cut a release of dbt-sugar - collapse the spec into one fresh contract, bump semver from conventional commits, draft release notes, and verify. The user pushes, then creates the GitHub release, which creates the MAJOR.MINOR.PATCH tag (no v prefix), and publishes to npm.
+description: Cut a release of dbt-sugar - collapse the spec into one fresh contract, pick the semver from conventional commits, draft release notes, and verify. The GitHub release, made on the user's yes, creates the MAJOR.MINOR.PATCH tag (no v prefix) and publishes to npm; no version bump commit.
 ---
 
 # Release
@@ -16,13 +16,10 @@ description: Cut a release of dbt-sugar - collapse the spec into one fresh contr
    - any `feat` → minor
    - otherwise → patch
 4. **Draft the release notes** in a scratchpad file, not in the repo (there is no CHANGELOG; GitHub releases are the history). Use Features, Fixes and Quality sections, with one line per user-visible change in the spec's words and no commit hashes. Write them for people.
-5. **Verify.**
-   - Run `npm version <version> --no-git-tag-version`, then `/verify`, `npm run spec-guard` and `npm pack --dry-run`.
-   - The tarball should list only `src/` (minus `src/scripts`), `LICENSE`, `README.md` and `package.json`.
-6. **Commit.** Commit `chore(release): <version>`. Don't create a git tag: the GitHub release creates it.
-   - Squash history only when the user asks. Before squashing, keep a local `backup/pre-squash` branch.
-7. **Hand over.**
-   - Tell the user to push `main`. Use `--force-with-lease` only after a squash they asked for.
-   - Give the user the path of the notes file from step 4.
-   - The user creates the GitHub release: Releases → Draft a new release → a new tag `<version>` (bare `MAJOR.MINOR.PATCH`, no `v`) on `main` → paste the notes. GitHub creates the tag then.
-   - Never push, create a release or `npm publish` yourself unless the user says yes to that exact step.
+5. **Verify.** Run `/verify`, `npm run spec-guard` and `npm pack --dry-run`. The tarball should list only `src/` (minus `src/scripts`), `LICENSE`, `README.md` and `package.json`.
+   - Don't bump the version: `package.json` stays at `0.0.0`, and `publish.yml` takes the version from the tag.
+6. **Land the docs.** If step 2 changed anything, commit it as `docs: collapse the spec for <version>` and get it onto `main` like any other change. Never squash or force-push `main`. Wait for CI on `main` to pass.
+7. **Release.** The GitHub release creates the tag and publishes to npm, which can't be undone.
+   - Show the user the version and the notes. Create the release only on a yes to that step: `gh release create <version> --target <sha of main> --title <version> --notes-file <notes>`, with a bare `MAJOR.MINOR.PATCH` tag, no `v`. Otherwise the user creates it on GitHub.
+   - Never run `npm publish` yourself.
+8. **Check.** Watch the `publish` workflow, then wait for `npm view dbt-sugar dist-tags.latest` to show the version: npm can take a few minutes after the workflow succeeds. Install it in a temp folder and run `sugar --version`.
