@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { applyRecord, createOtelReader, OTEL_FILE, readNew } from '../../../src/dbt/otel.js';
-import { FIXTURE, jsonl, log, span, tempDir, writeFile } from '../../helpers/fixture.js';
+import { applyRecord, createOtelReader, headOf, OTEL_FILE, readNew } from '../../../src/dbt/otel.js';
+import { FIXTURE, jsonl, log, span, SUGAR, tempDir, writeFile } from '../../helpers/fixture.js';
 
 const INVOCATION = 'invocation.Invocation';
 const PHASE = 'phase.PhaseExecuted';
@@ -53,6 +53,16 @@ test('an invocation span opens a run and its end sets the status', () => {
   const ok = apply([started(), span(INVOCATION, 'SpanEnd')]).get('t1');
   assert.deepEqual([ok.status, ok.command, ok.threads, ok.invocationId, ok.version], ['success', null, null, null, null]);
   assert.equal(apply([span(INVOCATION, 'SpanStart', null)]).get('t1').command, null);
+});
+
+test('a target and threads missing at the start are filled in when the run ends, never replaced', () => {
+  const end = span(INVOCATION, 'SpanEnd', { eval_args: { target: 'dev', num_threads: '8' } });
+  const byDefault = apply([started({ eval_args: { command: 'build' } }), end]).get('t1');
+  assert.deepEqual([byDefault.target, byDefault.threads], ['dev', 8]);
+  const asked = apply([started({ eval_args: { target: 'prod', num_threads: '4' } }), end]).get('t1');
+  assert.deepEqual([asked.target, asked.threads], ['prod', 4]);
+  const unknown = apply([started(), span(INVOCATION, 'SpanEnd', null)]).get('t1');
+  assert.deepEqual([unknown.target, unknown.threads], [null, null]);
 });
 
 test('records for unknown traces are ignored', () => {
@@ -116,7 +126,7 @@ test('the reader parses the real dbt v2 build', () => {
   assert.equal(runs.length, 1);
   const [run] = runs;
   const outcomes = [...run.nodes.values()].map((n) => n.outcome);
-  assert.deepEqual([run.command, run.status, run.total, run.nodes.size, run.version], ['build', 'error', 53, 53, '2.0.11']);
+  assert.deepEqual([run.command, run.target, run.status, run.total, run.nodes.size, run.version], ['build', 'dev', 'error', 53, 53, '2.0.11']);
   assert.deepEqual([outcomes.filter((o) => o === 'success').length, outcomes.filter((o) => o === 'error').length, outcomes.filter((o) => o === 'skipped').length], [36, 1, 16]);
   assert.equal(run.nodes.get('model.jaffle_shop.locations').outcome, 'error');
   assert.equal(run.messages.filter((m) => m.level === 'warn').length, 8);
@@ -134,6 +144,23 @@ test('the reader handles a missing folder, bad lines, appends and truncation', (
   assert.equal(reader.poll().runs.find((r) => r.id === 'b').status, 'success');
   fs.writeFileSync(file, '');
   assert.deepEqual(reader.poll().runs.map((r) => r.id), ['a']);
+});
+
+test('headOf reads the first bytes, or nothing from a file that vanished', (t) => {
+  const file = writeFile(path.join(tempDir(t), 'otel.jsonl'), 'x'.repeat(300));
+  assert.deepEqual([headOf(file).length, headOf(file, 3), headOf(file, 0), headOf(`${file}.gone`)], [256, 'xxx', '', '']);
+});
+
+test('a longer log put in place of another is read from its start', (t) => {
+  const file = path.join(tempDir(t), 'otel.jsonl');
+  const reader = createOtelReader(path.dirname(file));
+  fs.copyFileSync(path.join(SUGAR, 'logs', 'otel.jsonl'), file);
+  const [first] = reader.poll().runs;
+  fs.copyFileSync(path.join(FIXTURE, 'logs', 'otel.jsonl'), file);
+  const { runs } = reader.poll();
+  assert.equal(runs.length, 1);
+  assert.notEqual(runs[0].id, first.id);
+  assert.equal(runs[0].nodes.size, 53);
 });
 
 test('the reader keeps the newest finished runs and every live one', (t) => {

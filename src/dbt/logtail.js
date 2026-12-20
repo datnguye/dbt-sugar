@@ -1,9 +1,10 @@
 import fs from 'node:fs';
+import { headOf } from './otel.js';
 
 const STAMP = /^(\d\d:\d\d:\d\d\.\d+) \[(\w+)\s*\]: (.*)$/;
 const SHOWN = new Set(['info', 'warn', 'error']);
 const SUMMARY = /^=+ Execution Summary =+$/;
-export const HEADER = /^=+ \S+ \| (\S+) =+$/;
+export const HEADER = /^=+ (\S+) \| (\S+) =+$/;
 const KEEP_INVOCATIONS = 10;
 const MAX_LINES = 5000;
 const FIRST_READ_BYTES = 8 * 1024 * 1024;
@@ -20,10 +21,10 @@ function lineParser({ onHeader = () => {}, onEntry }) {
   return (line) => {
     const header = HEADER.exec(line);
     if (header) {
-      inv = header[1];
+      inv = header[2];
       last = null;
       summary = false;
-      onHeader(inv);
+      onHeader(inv, Date.parse(header[1]));
       return;
     }
     const stamped = STAMP.exec(line);
@@ -48,16 +49,20 @@ export function parseLog(text, max) {
 
 export function createLogReader(file, { firstReadBytes = FIRST_READ_BYTES, keep = KEEP_INVOCATIONS, maxLines = MAX_LINES } = {}) {
   const byInvocation = new Map();
+  const starts = new Map();
   let offset = null;
+  let head = '';
   let partial = false;
   let add = null;
 
   function reset(start) {
     byInvocation.clear();
     offset = start;
+    head = '';
     partial = Boolean(start);
     add = lineParser({
-      onHeader(inv) {
+      onHeader(inv, startedAt) {
+        starts.set(inv, startedAt);
         byInvocation.set(inv, []);
         if (byInvocation.size > keep) byInvocation.delete(byInvocation.keys().next().value);
       },
@@ -71,6 +76,7 @@ export function createLogReader(file, { firstReadBytes = FIRST_READ_BYTES, keep 
   }
 
   return {
+    startOf: (inv) => starts.get(inv),
     read() {
       let size;
       try {
@@ -79,7 +85,7 @@ export function createLogReader(file, { firstReadBytes = FIRST_READ_BYTES, keep 
         reset(null);
         return byInvocation;
       }
-      if (offset === null || size < offset) reset(Math.max(0, size - firstReadBytes));
+      if (offset === null || size < offset || headOf(file, head.length) !== head) reset(Math.max(0, size - firstReadBytes));
       if (size === offset) return byInvocation;
       const buffer = Buffer.alloc(size - offset);
       const fd = fs.openSync(file, 'r');
@@ -94,6 +100,7 @@ export function createLogReader(file, { firstReadBytes = FIRST_READ_BYTES, keep 
       partial = false;
       for (const line of buffer.subarray(Math.min(skip, end), end).toString('utf8').split('\n')) add(line);
       offset += end;
+      head = headOf(file, offset);
       return byInvocation;
     }
   };

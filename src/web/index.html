@@ -20,6 +20,7 @@
     <button type="button" role="tab" class="tab" id="tab-live" data-tab="live" aria-selected="true" aria-controls="live-view">Live</button>
     <button type="button" role="tab" class="tab" id="tab-diff" data-tab="diff" aria-selected="false" aria-controls="diff-view">Diff <span class="tab-count" id="diff-count"></span></button>
   </nav>
+  <div class="tabs" id="envs" role="group" aria-label="Environments" hidden></div>
   <span class="spacer"></span>
   <span class="chip" id="target" hidden></span>
   <span class="chip" id="version" hidden></span>
@@ -54,7 +55,7 @@
     <div class="fit tip-list" id="tips" tabindex="0" role="region" aria-labelledby="sg"></div>
   </section>
   <section class="panel area-log" aria-labelledby="lg">
-    <div class="head"><h2 id="lg">dbt log</h2><span class="muted">logs/dbt.log · UTC</span><span class="spacer"></span>
+    <div class="head"><h2 id="lg">dbt log</h2><span class="muted" id="log-source">logs/dbt.log · UTC</span><span class="spacer"></span>
       <button type="button" class="btn" data-filter="all" aria-pressed="true">All</button>
       <button type="button" class="btn" data-filter="warn" aria-pressed="false">Warn</button>
       <button type="button" class="btn" data-filter="error" aria-pressed="false">Error</button>

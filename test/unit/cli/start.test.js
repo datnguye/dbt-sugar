@@ -193,10 +193,12 @@ test('applySelection routes select and build to the right project and rejects ba
   assert.equal(applySelection(sources, { project: '/other' }), false);
   assert.equal(applySelection(sources, { project: '/p', base: 'main', head: 'feature/x' }), true);
   assert.equal(applySelection(sources, { project: '/p', action: 'build', side: 'head' }), true);
+  assert.equal(applySelection(sources, { project: '/p', base: 'env:PROD' }), true);
+  assert.equal(applySelection(sources, { project: '/p', head: 'env:PROD' }), false);
   assert.equal(applySelection(sources, { project: '/p', base: '--upload-pack=evil' }), false);
   assert.equal(applySelection(sources, { project: '/p', head: 42 }), false);
   assert.equal(applySelection(sources, { project: '/p', action: 'drop' }), false);
-  assert.deepEqual(calls, [['select', { base: 'main', head: 'feature/x' }], ['build', 'head']]);
+  assert.deepEqual(calls, [['select', { base: 'main', head: 'feature/x' }], ['build', 'head'], ['select', { base: 'env:PROD', head: null }]]);
 });
 
 test('start diffs against cached base artifacts in git, accepts page actions with the token, and errors outside a repo', async (t) => {
@@ -216,4 +218,19 @@ test('start diffs against cached base artifacts in git, accepts page actions wit
   t.after(() => outside.close());
   const failed = await waitForDiff(outside.url, (d) => d?.status === 'error');
   assert.match(failed.error, /none of origin\/main/);
+});
+
+test('start watches environments from their own folders, named after the project', async (t) => {
+  const dir = project(t);
+  const prod = project(t);
+  const lines = [];
+  const env = { DBT_SUGAR_HOME: tempDir(t), DBT_LOG_PATH: 'elsewhere', DBT_TARGET_PATH: 'elsewhere' };
+  const app = await start(options(dir, { diff: {}, environments: [{ name: 'PROD', dir: prod }] }), { env, log: (l) => lines.push(l), store: noStore });
+  t.after(() => app.close());
+  const { projects } = await getState(app.url);
+  assert.deepEqual(projects.map((p) => [p.dir, p.name, p.environment, p.runs.length]), [[dir, path.basename(dir), null, 0], [prod, path.basename(dir), 'PROD', 1]]);
+  assert.notEqual(projects[0].diff, null);
+  assert.equal(projects[1].diff, null);
+  assert.deepEqual(fs.readdirSync(path.join(env.DBT_SUGAR_HOME, 'runs')), [prod.replace(/[^A-Za-z0-9]+/g, '_')]);
+  assert.ok(lines.includes(`   watching PROD: ${path.join(prod, 'logs')}`));
 });

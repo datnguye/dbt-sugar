@@ -16,12 +16,13 @@ function fakeStore(overrides = {}) {
   const store = {
     calls,
     saveRun: async (dir, run) => calls.saved.push([dir, run.id]),
-    previousRun: async (dir, command, before) => {
-      calls.previous.push([dir, command, before]);
+    previousRun: async (...args) => {
+      const [, , before] = args;
+      calls.previous.push(args);
       return before === 50 ? previousOf([['model.p.x', 'success']]) : null;
     },
-    stats: async (dir) => {
-      calls.stats.push(dir);
+    stats: async (...args) => {
+      calls.stats.push(args);
       return { flaky: [{ name: 'flaky_test', fails: 2, runs: 5 }] };
     },
     ...overrides
@@ -50,7 +51,8 @@ test('saves each finished run once, lists live runs first, keeps ten', async () 
   await builder.build();
   assert.equal(store.calls.saved.length, 11);
   assert.deepEqual(first.projects[0].runs.map((r) => r.key), ['live', 'done-10', 'done-9', 'done-8', 'done-7', 'done-6', 'done-5', 'done-4', 'done-3', 'done-2']);
-  assert.deepEqual(store.calls.previous[0], ['/p', 'build', 1]);
+  assert.deepEqual(store.calls.previous[0], ['/p', 'build', 1, 'dev']);
+  assert.deepEqual(store.calls.stats[0], ['/p', 'dev']);
   assert.equal(first.history, true);
   assert.deepEqual(first.projects[0].suggestions.map((t) => t.kind), ['FLAKY']);
   assert.equal(first.projects[0].version, null);
@@ -108,6 +110,7 @@ test('diff: off without a base, explains a missing manifest, passes base status 
   const first = await diffOf(builder);
   assert.equal(first.result.summary.modified, 3);
   assert.equal(first.head, null);
+  assert.deepEqual(first.environments, []);
   assert.equal((await diffOf(builder)).result, first.result);
   state.manifest = loadManifest('target/manifest.json');
   assert.notEqual((await diffOf(builder)).result, first.result);
@@ -126,4 +129,12 @@ test('diff: a selected compare branch replaces the working tree, and its pending
   assert.equal(ready.status, 'ready');
   assert.equal(ready.result.summary.modified, 3);
   assert.equal(ready.currentAt, current.generatedAt);
+});
+
+test('an environment lists runs newest first, and its worst state looks past the ten listed', async () => {
+  const hourly = Array.from({ length: 10 }, (_, i) => makeRun({ id: `hourly-${i}`, rawCommand: 'dbt run', status: 'success', startedAt: 100 + i }));
+  const runs = [makeRun({ id: 'nightly', status: 'error', startedAt: 1 }), makeRun({ id: 'killed', rawCommand: 'dbt seed', startedAt: 105 }), ...hourly];
+  const snapshot = await createSnapshotBuilder({ sources: [{ ...fakeSource(runs), environment: 'PROD' }] }).build();
+  const [prod] = snapshot.projects;
+  assert.deepEqual([prod.environment, prod.worst, prod.runs.length, prod.runs[0].key], ['PROD', 'failed', 10, 'hourly-9']);
 });

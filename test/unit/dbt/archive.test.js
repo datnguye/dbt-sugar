@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { createArchive, deserializeRun, KEEP_RUNS, logSlice, serializeRun } from '../../../src/dbt/archive.js';
+import { createArchive, deserializeRun, KEEP_RUNS, logSlices, serializeRun } from '../../../src/dbt/archive.js';
 import { tempDir, writeFile } from '../../helpers/fixture.js';
 
 const LOG = ['==================== 2026-11-15T10:00:00Z | inv-a ====================', '10:00:00.100000 [info ]: a1', '10:00:00.200000 [warn ]: a2', '==================== 2026-11-15T10:05:00Z | inv-b ====================', '10:05:00.100000 [info ]: b1'].join('\n');
@@ -26,10 +26,9 @@ test('serialize and deserialize keep every node', () => {
   assert.equal(back.invocationId, 'inv-1');
 });
 
-test('logSlice cuts one invocation out of dbt.log', () => {
-  assert.equal(logSlice(LOG, 'inv-a'), LOG.split('\n').slice(0, 3).join('\n'));
-  assert.equal(logSlice(LOG, 'inv-b'), LOG.split('\n').slice(3).join('\n'));
-  assert.equal(logSlice(LOG, 'nope'), null);
+test('logSlices cuts dbt.log per invocation and knows which ones a later header closed', () => {
+  const slices = logSlices(`before any header\n${LOG}`);
+  assert.deepEqual([...slices].map(([id, s]) => [id, s.closed, s.lines]), [['inv-a', true, LOG.split('\n').slice(0, 3)], ['inv-b', false, LOG.split('\n').slice(3)]]);
 });
 
 test('save stores run.json, matching artifacts and the log slice; running or repeated runs are skipped', (t) => {
@@ -61,4 +60,40 @@ test('keeps only the newest invocations and reloads them after a restart', (t) =
   assert.equal(reloaded.save(run(5), p), false);
   assert.deepEqual(createArchive({ root: tempDir(t), project: p.dir }).load(), []);
   assert.equal(KEEP_RUNS, 10);
+});
+
+test('files that arrive after the run ended are added once, and never to a pruned run', (t) => {
+  const p = project(t);
+  const archive = createArchive({ root: tempDir(t), project: p.dir });
+  const late = { targetDir: path.join(p.dir, 'later'), logFile: path.join(p.dir, 'later', 'dbt.log') };
+  const early = run('a');
+  assert.equal(archive.save(early, late), true);
+  assert.equal(early.log, undefined);
+  const folder = path.join(archive.dir, fs.readdirSync(archive.dir)[0]);
+  writeFile(late.logFile, 'nothing yet');
+  for (let i = 0; i < 2; i += 1) assert.equal(archive.save(early, late), false);
+  assert.deepEqual(fs.readdirSync(folder), ['run.json']);
+  fs.copyFileSync(p.logFile, late.logFile);
+  writeFile(path.join(late.targetDir, 'run_results.json'), '{not json');
+  fs.copyFileSync(path.join(p.targetDir, 'manifest.json'), path.join(late.targetDir, 'manifest.json'));
+  assert.equal(archive.save(early, late), false);
+  assert.deepEqual(fs.readdirSync(folder).sort(), ['dbt.log', 'manifest.json', 'run.json']);
+  assert.deepEqual(early.log.map((e) => e.text), ['a1', 'a2']);
+  fs.rmSync(folder, { recursive: true });
+  assert.equal(archive.save(early, late), false);
+  assert.equal(fs.existsSync(folder), false);
+});
+
+test('a log cut short by a sync is replaced by the longer one, never by a shorter one', (t) => {
+  const p = project(t);
+  const archive = createArchive({ root: tempDir(t), project: p.dir });
+  const [header, first, second] = LOG.split('\n');
+  const r = run('a');
+  const texts = [];
+  for (const log of [[header, first], [header, first, second], [header], LOG.split('\n'), ['rotated']]) {
+    fs.writeFileSync(p.logFile, log.join('\n'));
+    archive.save(r, p);
+    texts.push(r.log.map((e) => e.text));
+  }
+  assert.deepEqual(texts, [['a1'], ['a1', 'a2'], ['a1', 'a2'], ['a1', 'a2'], ['a1', 'a2']]);
 });

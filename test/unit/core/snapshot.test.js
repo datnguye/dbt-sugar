@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { countDescendants, countsOf, runView } from '../../../src/core/snapshot.js';
+import { countDescendants, countsOf, runView, worstState } from '../../../src/core/snapshot.js';
 import { createDbtSource } from '../../../src/dbt/source.js';
 import { FIXTURE, makeRun, manifestOf, node, previousOf } from '../../helpers/fixture.js';
 
@@ -78,4 +78,13 @@ test('failed nodes carry their error line and how many skipped nodes they blocke
   const chain = runView(makeRun({ status: 'error', nodes: [node('a', 'error'), node('b', 'skipped'), node('c', 'skipped'), node('d', 'success')] }), { manifest: manifestOf({ a: ['b', 'd'], b: ['c'], c: [] }) });
   assert.deepEqual(chain.skipped.map((n) => [n.name, n.via]), [['b', 'a'], ['c', 'a']]);
   assert.equal(runView(makeRun({ startedAt: 5 })).lastEventAt, 5);
+});
+
+test('worstState looks at the newest run of every command', () => {
+  const at = (startedAt, rawCommand, status, nodes = []) => makeRun({ startedAt, rawCommand, status, nodes });
+  assert.equal(worstState([at(3, 'dbt test', 'success'), at(2, 'dbt run', 'error'), at(1, 'dbt test', 'error')]), 'failed');
+  assert.equal(worstState([at(1, 'dbt run', 'error'), at(2, 'dbt run', 'success')]), 'passed');
+  assert.equal(worstState([at(1, 'dbt run', 'success', [node('model.p.a', 'error')])]), 'failed');
+  assert.equal(worstState([at(2, null, 'running'), at(1, 'dbt run', 'success')]), 'running');
+  assert.equal(worstState([]), 'idle');
 });

@@ -17,6 +17,7 @@ const { values } = parseArgs({
     slow: { type: 'string', default: '12' },
     frozen: { type: 'boolean', default: false },
     empty: { type: 'boolean', default: false },
+    envs: { type: 'boolean', default: false },
     loop: { type: 'boolean', default: false }
   }
 });
@@ -151,6 +152,14 @@ function freeze(dir, rec, cutAt) {
   for (const e of events(rec, PAST_RUNS + 1, Date.now() - cutAt).filter((x) => x.at <= cutAt)) write(dir, e);
 }
 
+function environment(name, fixture, manifest) {
+  const dir = path.join(root, 'synced', name);
+  for (const folder of ['logs', 'target']) fs.mkdirSync(path.join(dir, folder), { recursive: true });
+  fs.copyFileSync(path.join(FIXTURES, manifest), path.join(dir, 'target', 'manifest.json'));
+  seed(dir, recording(fixture));
+  return ['--env', `${name}=${dir}`];
+}
+
 const dirs = [];
 if (values.empty) {
   const dir = path.join(root, 'jaffle');
@@ -159,7 +168,7 @@ if (values.empty) {
 } else {
   const jaffleDir = jaffle();
   const sugarDir = sugarFixture();
-  dirs.push(jaffleDir, sugarDir);
+  dirs.push(...(values.envs ? [jaffleDir] : [jaffleDir, sugarDir]));
   const jaffleRec = recording('jaffle');
   const sugarRec = recording('sugar');
   seed(jaffleDir, jaffleRec);
@@ -174,4 +183,5 @@ if (values.empty) {
 }
 
 const env = { ...process.env, DBT_SUGAR_HOME: home, DBT_PROFILES_DIR: dirs.at(-1), SUGAR_DUCKDB_PATH: path.join(root, 'sugar.duckdb') };
-run([...dirs.flatMap((d) => ['-d', d]), '--port', values.port, values.open ? '--open' : '--no-open', ...(values.empty ? ['--no-diff'] : [])], { env });
+const environments = values.envs ? [...environment('UAT', 'sugar', 'sugar/target/manifest.json'), ...environment('PROD', 'jaffle', 'jaffle/base/manifest.json')] : [];
+run([...dirs.flatMap((d) => ['-d', d]), ...environments, '--port', values.port, values.open ? '--open' : '--no-open', ...(values.empty ? ['--no-diff'] : [])], { env });

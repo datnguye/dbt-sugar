@@ -23,6 +23,8 @@ function tail(error) {
 
 export const REF = /^[A-Za-z0-9_][A-Za-z0-9_./-]{0,199}$/;
 
+export const ENVIRONMENT_REF = 'env:';
+
 async function git(exec, dir, args) {
   const { stdout } = await exec('git', ['-C', dir, ...args]);
   return stdout.trim();
@@ -118,6 +120,18 @@ export function createWorktreeResolver({ dir, env = process.env, cacheDir, exec 
       if (target) return { ...where, status: 'ready', source: 'target', manifest: target, warning: null };
       const parsed = reader.read();
       return parsed ? { ...where, status: 'ready', source: 'sugar', manifest: parsed, warning: state.warning } : { ...where, status: 'missing', manifest: null };
+    }
+  };
+}
+
+export function createEnvironmentResolver({ name, dir }) {
+  const file = path.join(path.resolve(dir), 'target', 'manifest.json');
+  const reader = createManifestReader(file);
+  const where = { ref: `${ENVIRONMENT_REF}${name}`, sha: null, out: null, warning: null };
+  return {
+    read() {
+      const manifest = reader.read();
+      return manifest ? { ...where, status: 'ready', manifest } : { ...where, status: 'error', error: `${name} has no readable ${file}; sync its target/ folder`, manifest: null };
     }
   };
 }

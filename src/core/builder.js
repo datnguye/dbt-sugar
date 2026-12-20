@@ -1,12 +1,16 @@
 import { diffManifests } from './diff.js';
-import { runView } from './snapshot.js';
+import { runView, worstState } from './snapshot.js';
 import { suggest } from './suggest.js';
 
 const RECENT_RUNS = 10;
 
+function byStart(a, b) {
+  return b.startedAt - a.startedAt;
+}
+
 function byActivity(a, b) {
   const live = (r) => (r.status === 'running' ? 0 : 1);
-  return live(a) - live(b) || b.startedAt - a.startedAt;
+  return live(a) - live(b) || byStart(a, b);
 }
 
 function safely(promise, fallback) {
@@ -16,11 +20,11 @@ function safely(promise, fallback) {
   );
 }
 
-function diffView({ base, head, git, manifest: worktree }, memo) {
+function diffView({ base, head, git, environments = [], manifest: worktree }, memo) {
   if (!base) return null;
   const { manifest: baseManifest, ...info } = base;
   const manifest = head ? head.manifest : worktree;
-  const view = { ...info, side: 'base', head: head?.ref ? { ref: head.ref, sha: head.sha, status: head.status } : null, compareSource: head?.source ?? 'target', compareWarning: head?.warning ?? null, git, baseAt: baseManifest?.generatedAt ?? null, currentAt: manifest?.generatedAt ?? null, result: null };
+  const view = { ...info, side: 'base', head: head?.ref ? { ref: head.ref, sha: head.sha, status: head.status } : null, compareSource: head?.source ?? 'target', compareWarning: head?.warning ?? null, git, environments, baseAt: baseManifest?.generatedAt ?? null, currentAt: manifest?.generatedAt ?? null, result: null };
   if (!baseManifest) return view;
   if (head && head.status !== 'ready') return { ...view, status: head.status, error: head.error, side: 'head', out: head.out, warning: head.warning };
   if (!manifest) return { ...view, status: 'error', error: 'no target/manifest.json yet: run dbt parse or dbt build' };
@@ -38,16 +42,18 @@ export function createSnapshotBuilder({ sources, store = null, now = Date.now })
       saved.add(run.id);
       if (store) await safely(store.saveRun(source.dir, run), null);
     }
-    const ordered = [...data.runs].sort(byActivity).slice(0, RECENT_RUNS);
+    const ordered = [...data.runs].sort(source.environment ? byStart : byActivity).slice(0, RECENT_RUNS);
     const runs = [];
     for (const run of ordered) {
-      const previous = store ? await safely(store.previousRun(source.dir, run.command, run.startedAt), null) : null;
+      const previous = store ? await safely(store.previousRun(source.dir, run.command, run.startedAt, run.target), null) : null;
       runs.push({ ...runView(run, { manifest: data.manifest, previous }), log: run.log ?? data.log.get(run.invocationId) ?? [] });
     }
-    const history = store ? await safely(store.stats(source.dir), {}) : {};
+    const history = store ? await safely(store.stats(source.dir, ordered[0]?.target), {}) : {};
     return {
       name: source.name,
+      environment: source.environment ?? null,
       dir: source.dir,
+      worst: worstState(data.runs),
       otel: data.found,
       untracked: data.untracked ?? null,
       version: data.manifest?.version ?? null,

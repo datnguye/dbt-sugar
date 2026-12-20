@@ -3,6 +3,7 @@ import path from 'node:path';
 
 export const OTEL_FILE = /^otel.*\.jsonl$/;
 const KEEP_RUNS = 50;
+const HEAD_BYTES = 256;
 const OUTCOMES = {
   NODE_OUTCOME_SUCCESS: 'success',
   NODE_OUTCOME_ERROR: 'error',
@@ -30,6 +31,21 @@ export function readNew(file, offset) {
   const end = buffer.lastIndexOf(10) + 1;
   const lines = buffer.subarray(0, end).toString('utf8').split('\n').filter(Boolean);
   return { lines, offset: start + end, restart };
+}
+
+export function headOf(file, length = HEAD_BYTES) {
+  const buffer = Buffer.alloc(Math.min(length, HEAD_BYTES));
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+  } catch {
+    return '';
+  }
+  try {
+    return buffer.toString('latin1', 0, fs.readSync(fd, buffer, 0, buffer.length, 0));
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 function millis(nanos) {
@@ -112,6 +128,9 @@ export function applyRecord(runs, record, file = null) {
   const run = runs.get(record.trace_id);
   if (!run) return;
   if (kind === 'Invocation') {
+    const args = record.attributes?.eval_args ?? {};
+    run.target ??= args.target ?? null;
+    run.threads ??= args.num_threads ? Number(args.num_threads) : null;
     run.endedAt = millis(record.end_time_unix_nano);
     run.status = record.status?.code === 2 ? 'error' : 'success';
   } else if (kind === 'PhaseExecuted') {
@@ -146,15 +165,17 @@ export function filesIn(dir, pattern) {
 }
 
 export function createOtelReader(logDir) {
-  const offsets = new Map();
+  const seen = new Map();
   const runs = new Map();
   return {
     poll() {
       const files = logDirs(logDir).flatMap((d) => filesIn(d, OTEL_FILE));
       for (const file of files) {
-        const { lines, offset, restart } = readNew(file, offsets.get(file) ?? 0);
-        if (restart) for (const run of [...runs.values()]) if (run.file === file) runs.delete(run.id);
-        offsets.set(file, offset);
+        const last = seen.get(file) ?? { offset: 0, head: '' };
+        const replaced = headOf(file, last.head.length) !== last.head;
+        const { lines, offset, restart } = readNew(file, replaced ? 0 : last.offset);
+        if (restart || replaced) for (const run of [...runs.values()]) if (run.file === file) runs.delete(run.id);
+        seen.set(file, { offset, head: headOf(file, offset) });
         for (const line of lines) {
           try {
             applyRecord(runs, JSON.parse(line), file);

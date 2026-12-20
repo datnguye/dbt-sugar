@@ -9,7 +9,7 @@ Run these in order and stop at the first failure:
 
 1. `npm run check`: syntax of every JS file, one pinned runtime dependency, no outbound network calls, layering, every `src/` module has a mirrored test.
 2. `npm test`: unit and e2e tests under `node:test`, with 100% line, branch and function coverage on `src/**` (bin, scripts and `web/app.js` excluded).
-3. `npm run test:ui`: Playwright against a frozen playground (ports 4377 and 4378).
+3. `npm run test:ui`: Playwright against a frozen playground (ports 4377, 4378 and 4379).
 
 When something fails:
 

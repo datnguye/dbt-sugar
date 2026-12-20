@@ -10,5 +10,6 @@ Short, permanent notes on choices that are expensive to revisit. Each one says w
 | [0004](0004-diff-artifacts-per-commit.md) | Diff branches from dbt artifacts built per commit, on request | Accepted |
 | [0005](0005-original-pixel-mascot.md) | The mascot is an original pixel character | Accepted |
 | [0006](0006-quality-gates.md) | 100% coverage, hermetic tests, enforced layering, real-data fixtures | Accepted |
+| [0007](0007-environments-are-synced-folders.md) | Upper environments are synced folders, not connections | Accepted |
 
 New decision: copy [`0000-template.md`](0000-template.md), take the next number, and add a row here in the same pull request.
