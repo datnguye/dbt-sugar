@@ -64,3 +64,15 @@ test('saveRun keeps only the newest ten runs and their nodes per project', async
   assert.equal((await store.previousRun('/p', 'build', 1003)).id, 't2');
   assert.equal((await store.previousRun('/q', 'build', 2)).id, 'q0');
 });
+
+test('previous runs and stats stay within one target, or cover all when it is unknown', async (t) => {
+  const store = createStore({ dir: tempDir(t) });
+  const save = (id, startedAt, target, ms) => store.saveRun('/p', { ...run(id, startedAt, [node('model.p.a', 'success', ms, 1)]), target });
+  await save('prod', 1000, 'prod', 900);
+  await save('dev', 2000, 'dev', 10);
+  await save('killed', 3000, null, 50);
+  const previous = async (...target) => (await store.previousRun('/p', 'build', 9999, ...target))?.id;
+  assert.deepEqual([await previous('prod'), await previous('dev'), await previous(null), await previous(), await previous('uat')], ['prod', 'dev', 'killed', 'killed', undefined]);
+  const slowest = async (target) => (await store.stats('/p', target)).slow.map((s) => s.ms);
+  assert.deepEqual([await slowest('prod'), await slowest('dev'), await slowest(null), await slowest('uat')], [[900], [10], [50], []]);
+});

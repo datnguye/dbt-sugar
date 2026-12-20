@@ -29,13 +29,21 @@ export function projectState(project) {
   return run.status === 'success' && !run.counts.error ? 'passed' : 'failed';
 }
 
+export function projectsOf(snapshot) {
+  return (snapshot?.projects ?? []).filter((p) => !p.environment);
+}
+
+export function ownerOf(snapshot, project) {
+  return project?.environment ? projectsOf(snapshot)[0] : project;
+}
+
 function byState(a, b) {
   return STATE_RANK[projectState(a)] - STATE_RANK[projectState(b)] || a.name.localeCompare(b.name);
 }
 
 export function pick(snapshot, projectDir, runKey) {
   const projects = snapshot?.projects ?? [];
-  const project = projects.find((p) => p.dir === projectDir) ?? [...projects].sort(byState)[0];
+  const project = projects.find((p) => p.dir === projectDir) ?? projectsOf(snapshot).sort(byState)[0];
   if (!project) return null;
   return { project, run: project.runs.find((r) => r.key === runKey) ?? project.runs[0] ?? null };
 }
@@ -75,6 +83,18 @@ export function projectListHtml(projects, selectedDir, query) {
     .join('')}`;
 }
 
+export function environmentsHtml(projects, selectedDir) {
+  if (!projects.some((p) => p.environment)) return '';
+  return projects
+    .map((p) => {
+      const [run] = [...p.runs].sort((a, b) => b.startedAt - a.startedAt);
+      const state = p.worst;
+      const title = `${state}; latest run: ${run ? `${run.command ?? 'dbt'} ${projectState({ runs: [run] })}, started ${new Date(run.startedAt).toLocaleString()}` : 'none yet'}`;
+      return `<button type="button" class="tab" data-project="${esc(p.dir)}" aria-pressed="${p.dir === selectedDir}" title="${esc(title)}">${dot(state)}${esc(p.environment ?? 'local')}<span class="${['failed', 'running'].includes(state) ? `env-${state}` : 'sr'}"> ${state}</span></button>`;
+    })
+    .join('');
+}
+
 export function runOptions(project, runKey) {
   return (project?.runs ?? []).map((r) => `<option value="${esc(r.key)}"${r.key === runKey ? ' selected' : ''}>${esc(runLine(r))} · ${esc(new Date(r.startedAt).toLocaleTimeString())}</option>`).join('');
 }
@@ -101,6 +121,7 @@ function progressOf(run) {
 export function otelHintHtml(project) {
   const fix = 'Start dbt with <code>sugar -- dbt build</code>, or <code>export DBT_OTEL_FILE_NAME=otel.jsonl</code> in your shell (one <code>otel-*.jsonl</code> per process when several run at once).';
   if (!project) return '';
+  if (project.environment && (!project.otel || project.untracked)) return `${project.otel ? 'The latest dbt run' : 'Nothing'} in <code>${esc(project.dir)}/logs</code> ${project.otel ? 'wrote no OTel log' : 'to follow yet'}. Set <code>DBT_OTEL_FILE_NAME=otel.jsonl</code> in the ${esc(project.environment)} job and sync its <code>logs/</code> and <code>target/</code> here.`;
   if (!project.otel) return `No OTel log in <code>${esc(project.name)}/logs</code> yet. ${fix}`;
   if (project.untracked) return `The latest dbt run (${esc(new Date(project.untracked.at).toLocaleTimeString())}) wrote no OTel log, so sugar could not follow it. ${fix}`;
   return '';
@@ -196,6 +217,11 @@ export function staleFor(run, now, limit = 30000) {
   return run?.status === 'running' && now - run.lastEventAt > limit ? now - run.lastEventAt : 0;
 }
 
+export function staleText(run, now, environment) {
+  const stale = staleFor(run, now);
+  return stale ? `no new events for ${fmtMs(stale)}: ${environment ? 'waiting for the next sync' : 'dbt may have been stopped'}` : '';
+}
+
 export function riskHtml(run) {
   return run.atRisk.map((r) => `At risk: <span class="mono">${esc(r.name)}</span> failed last run. If it fails again, ${r.count} queued node${r.count === 1 ? '' : 's'} skip.`).join('<br>');
 }
@@ -215,9 +241,9 @@ export function tableHtml(head, body) {
   return `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
 }
 
-export function promptText(project, tips) {
+export function promptText(project, tips, owner = project) {
   const items = tips.map((t, i) => `${i + 1}. [${t.kind}] ${t.title}\n${t.why}${t.fix ? `\nSuggested change:\n${t.fix}` : ''}`);
-  return `In the dbt project at ${project.dir}, please address these findings from the last dbt run:\n\n${items.join('\n\n')}`;
+  return `In the dbt project at ${owner.dir}, please address these findings from the last ${project.environment ? `${project.environment} ` : ''}dbt run:\n\n${items.join('\n\n')}`;
 }
 
 export function logHtml(lines, filter) {
@@ -245,20 +271,25 @@ function option(value, label, selected) {
   return `<option value="${esc(value)}"${selected ? ' selected' : ''}>${esc(label)}</option>`;
 }
 
+function refName(ref) {
+  return ref?.replace(/^env:/, '');
+}
+
 function refLabel(ref, sha) {
-  return `${esc(ref)}${sha ? `@${esc(sha.slice(0, 7))}` : ''}`;
+  return `${esc(refName(ref))}${sha ? `@${esc(sha.slice(0, 7))}` : ''}`;
 }
 
 export function branchOptions(diff) {
   if (!diff) return { base: '', head: '', baseDisabled: true, headDisabled: true };
   const branches = diff.git?.branches ?? [];
-  const baseList = [...new Set([diff.ref, ...branches].filter(Boolean))];
+  const environments = (diff.environments ?? []).map((name) => `env:${name}`);
+  const baseList = [...new Set([diff.ref, ...environments, ...branches].filter(Boolean))];
   const headRef = diff.head?.ref ?? null;
   const headList = [...new Set([headRef, ...branches].filter(Boolean))];
   return {
-    base: baseList.map((b) => option(b, b, b === diff.ref)).join(''),
+    base: baseList.map((b) => option(b, b.startsWith('env:') ? `${refName(b)} · environment` : b, b === diff.ref)).join(''),
     head: [option('worktree', `${diff.git?.current ?? 'current'} · working tree`, !headRef), ...headList.map((b) => option(b, b, b === headRef))].join(''),
-    baseDisabled: !branches.length,
+    baseDisabled: !branches.length && !environments.length,
     headDisabled: !branches.length
   };
 }
@@ -288,7 +319,7 @@ export function diffStatusHtml(diff) {
   if (diff.status === 'missing') return `${head}<div class="hint">No dbt artifacts for ${which} yet${worktree ? ' (no <code>target/manifest.json</code>)' : ''}. Sugar runs this ${where}:${cmdline(diff, 'Generate')}</div>`;
   if (diff.status === 'parsing') return `${head}<div class="hint">Running <code>dbt parse</code> for ${which} ${where}…</div>`;
   if (diff.status === 'error') return `${head}<div class="hint err">${esc(diff.error)}${diff.out ? `<div class="cmdline">${buildButton(diff.side, 'Retry')}</div>` : ''}</div>`;
-  const notes = diff.warning ? `<div class="hint">${esc(diff.warning)}</div>` : '';
+  const notes = diff.ref?.startsWith('env:') ? `<div class="hint">The base is what ${esc(refName(diff.ref))} last ran${diff.baseAt ? ` (manifest from ${esc(diff.baseAt.slice(0, 19).replace('T', ' '))} UTC)` : ''}. If it used another target, code that reads <code>target</code> can show up as changed.</div>` : diff.warning ? `<div class="hint">${esc(diff.warning)}</div>` : '';
   const regen = fromSugar ? `<div class="hint">Comparing against sugar's parse of the working tree. After editing, run <code>dbt parse</code> or regenerate:<div class="cmdline">${diff.compareWarning ? `<span class="muted">${esc(diff.compareWarning)}</span>` : ''}${buildButton('head', 'Regenerate')}</div></div>` : '';
   return `${head}${notes}${regen}`;
 }

@@ -199,6 +199,9 @@ test('panels switch to failed and skipped once a run ends; stale runs are flagge
   assert.equal(view.staleFor(run({ lastEventAt: 0 }), 1000), 0);
   assert.equal(view.staleFor(run({ status: 'success' }), 99999), 0);
   assert.equal(view.staleFor(null, 99999), 0);
+  assert.equal(view.staleText(run({ lastEventAt: 0 }), 1000, null), '');
+  assert.equal(view.staleText(run({ lastEventAt: 0 }), 40000, null), 'no new events for 40.0s: dbt may have been stopped');
+  assert.equal(view.staleText(run({ lastEventAt: 0 }), 40000, 'PROD'), 'no new events for 40.0s: waiting for the next sync');
 });
 
 function change(extra = {}) {
@@ -324,4 +327,41 @@ test('the OTel hint covers a project without OTel and a latest run dbt wrote wit
   assert.match(view.otelHintHtml({ ...project('a&b', []), otel: false }), /No OTel log in <code>a&#38;b\/logs<\/code>.*export DBT_OTEL_FILE_NAME=otel\.jsonl/);
   assert.match(view.otelHintHtml({ ...project('p', []), otel: true, untracked: { invocationId: 'x', at: 0 } }), /latest dbt run \(.+\) wrote no OTel log/);
   assert.equal(view.otelHintHtml({ ...project('p', []), otel: true, untracked: null }), '');
+});
+
+function environment(name, runs, extra = {}) {
+  return { ...project('shop', runs), dir: `/synced/${name}`, environment: name, otel: true, ...extra };
+}
+
+test('environments get a button each, next to local, and never count as projects', () => {
+  const local = { ...project('shop', [{ ...LIVE, startedAt: 4 }, { ...DONE, startedAt: 5 }]), worst: 'passed' };
+  const prod = environment('PROD', [{ ...DONE, command: null, startedAt: 2 }], { worst: 'failed' });
+  const s = snapshot(local, prod, environment('U<T', [], { worst: 'idle' }));
+  assert.equal(view.environmentsHtml([local], local.dir), '');
+  const html = view.environmentsHtml(s.projects, prod.dir);
+  assert.deepEqual([...html.matchAll(/<\/span>([^<]+)<span class="([\w-]+)"> (\w+)/g)].map((m) => m.slice(1)), [['local', 'sr', 'passed'], ['PROD', 'env-failed', 'failed'], ['U&#60;T', 'sr', 'idle']]);
+  assert.match(html, /data-project="\/synced\/PROD" aria-pressed="true" title="failed; latest run: dbt passed, started /);
+  assert.match(html, /title="idle; latest run: none yet"/);
+  assert.match(html, /latest run: build passed/);
+  assert.equal(view.pick(s, null, null).project, local);
+  assert.equal(view.pick(s, prod.dir, null).project, prod);
+  assert.deepEqual(view.projectsOf(s), [local]);
+  assert.deepEqual([view.ownerOf(s, prod), view.ownerOf(s, local), view.ownerOf(s, null)], [local, local, null]);
+});
+
+test('hints and prompts name the environment', () => {
+  const prod = environment('PROD', []);
+  assert.equal(view.otelHintHtml(prod), '');
+  assert.match(view.otelHintHtml({ ...prod, otel: false }), /Nothing in <code>\/synced\/PROD\/logs<\/code> to follow yet.*in the PROD job/);
+  assert.match(view.otelHintHtml({ ...prod, untracked: { at: 0 } }), /The latest dbt run in .* wrote no OTel log/);
+  assert.match(view.promptText(prod, [], project('shop', [])), /^In the dbt project at \/w\/shop, .* the last PROD dbt run:/);
+});
+
+test('an environment can be picked as the diff base, also without git', () => {
+  const picked = diff({ ref: 'env:PROD', sha: null, out: null, environments: ['UAT', 'PROD'] });
+  const options = view.branchOptions(picked);
+  assert.equal(options.base, '<option value="env:PROD" selected>PROD · environment</option><option value="env:UAT">UAT · environment</option>');
+  assert.deepEqual([options.baseDisabled, options.headDisabled], [false, true]);
+  assert.match(view.diffStatusHtml(picked), /<span class="mono">PROD<\/span>.*The base is what PROD last ran\. If/);
+  assert.match(view.diffStatusHtml({ ...picked, baseAt: '2026-11-15T10:51:44.123Z' }), /last ran \(manifest from 2026-11-15 10:51:44 UTC\)/);
 });

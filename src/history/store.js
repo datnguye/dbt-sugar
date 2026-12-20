@@ -6,6 +6,7 @@ export { sugarHome } from '../core/home.js';
 
 const OFFLINE = { autoinstall_known_extensions: 'false', autoload_known_extensions: 'false' };
 const RECENT_RUNS = 10;
+const SAME_TARGET = 'coalesce(target = $2::VARCHAR, $2::VARCHAR IS NULL)';
 const CHUNK = 400;
 const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS runs (id VARCHAR PRIMARY KEY, project VARCHAR, command VARCHAR, raw_command VARCHAR, target VARCHAR, version VARCHAR, started_at BIGINT, ended_at BIGINT, status VARCHAR, total INTEGER)',
@@ -71,25 +72,25 @@ export function createStore({ dir }) {
         await db.run(`DELETE FROM runs WHERE id IN (SELECT id FROM runs WHERE project = $1 ORDER BY started_at DESC OFFSET ${RECENT_RUNS})`, [project]);
       });
     },
-    previousRun(project, command, before) {
+    previousRun(project, command, before, target = null) {
       return withDatabase(async (db) => {
-        const [prior] = rows(await db.runAndReadAll('SELECT id FROM runs WHERE project = $1 AND command IS NOT DISTINCT FROM $2 AND started_at < $3 ORDER BY started_at DESC LIMIT 1', [project, command, before]));
+        const [prior] = rows(await db.runAndReadAll(`SELECT id FROM runs WHERE project = $1 AND ${SAME_TARGET} AND command IS NOT DISTINCT FROM $3 AND started_at < $4 ORDER BY started_at DESC LIMIT 1`, [project, target, command, before]));
         if (!prior) return null;
         const list = rows(await db.runAndReadAll('SELECT id, outcome, ms FROM nodes WHERE run_id = $1 ORDER BY idx NULLS LAST, id', [prior.id]));
         return { id: prior.id, order: list.map((n) => n.id), nodes: new Map(list.map((n) => [n.id, { ms: n.ms === null ? null : Number(n.ms), outcome: n.outcome }])) };
       });
     },
-    stats(project) {
+    stats(project, target = null) {
       return withDatabase(async (db) => {
-        const recent = `WITH recent AS (SELECT id FROM runs WHERE project = $1 ORDER BY started_at DESC LIMIT ${RECENT_RUNS})`;
+        const recent = `WITH recent AS (SELECT id FROM runs WHERE project = $1 AND ${SAME_TARGET} ORDER BY started_at DESC LIMIT ${RECENT_RUNS})`;
         const flaky = rows(await db.runAndReadAll(`${recent}
           SELECT n.id, any_value(n.name) AS name, count(*) FILTER (WHERE n.outcome = 'error') AS fails, count(*) AS runs
           FROM nodes n JOIN recent r ON n.run_id = r.id WHERE n.type IN ('test', 'unit_test')
-          GROUP BY n.id HAVING fails >= 2 AND fails < runs ORDER BY fails DESC, n.id`, [project]));
+          GROUP BY n.id HAVING fails >= 2 AND fails < runs ORDER BY fails DESC, n.id`, [project, target]));
         const slow = rows(await db.runAndReadAll(`${recent}
           SELECT n.id, any_value(n.name) AS name, any_value(n.materialization) AS materialization, median(n.ms) AS ms
           FROM nodes n JOIN recent r ON n.run_id = r.id WHERE n.type = 'model' AND n.outcome = 'success'
-          GROUP BY n.id ORDER BY ms DESC, n.id LIMIT 5`, [project]));
+          GROUP BY n.id ORDER BY ms DESC, n.id LIMIT 5`, [project, target]));
         return {
           flaky: flaky.map((t) => ({ id: t.id, name: t.name, fails: Number(t.fails), runs: Number(t.runs) })),
           slow: slow.map((s) => ({ id: s.id, name: s.name, materialization: s.materialization, ms: Number(s.ms) }))

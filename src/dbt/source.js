@@ -1,14 +1,13 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { createArchive, KEEP_RUNS } from './archive.js';
-import { createBaseResolver, createWorktreeResolver, gitInfo } from './base.js';
+import { createBaseResolver, createEnvironmentResolver, createWorktreeResolver, ENVIRONMENT_REF, gitInfo } from './base.js';
 import { createManifestReader } from './manifest.js';
 import { createLogReader } from './logtail.js';
 import { createOtelReader, filesIn, logDirs } from './otel.js';
 
 const GIT_RECHECK_MS = 30000;
 
-export function createDbtSource({ projectDir, env = process.env, diff = null, archiveRoot = null, onChange = () => {}, now = Date.now }) {
+export function createDbtSource({ projectDir, name = path.basename(path.resolve(projectDir)), environment = null, environments = [], env = process.env, diff = null, archiveRoot = null, onChange = () => {}, now = Date.now }) {
   const dir = path.resolve(projectDir);
   const logDir = path.resolve(dir, env.DBT_LOG_PATH || 'logs');
   const targetDir = path.resolve(dir, env.DBT_TARGET_PATH || 'target');
@@ -33,7 +32,7 @@ export function createDbtSource({ projectDir, env = process.env, diff = null, ar
       const byInvocation = logReaders.get(file).read();
       for (const [inv, lines] of byInvocation) merged.set(inv, lines);
       const last = [...byInvocation.keys()].at(-1);
-      if (last) latest.push({ invocationId: last, at: fs.statSync(file).mtimeMs });
+      if (last) latest.push({ invocationId: last, at: logReaders.get(file).startOf(last) });
     }
     return { merged, latest };
   }
@@ -64,21 +63,28 @@ export function createDbtSource({ projectDir, env = process.env, diff = null, ar
 
   return {
     dir,
-    name: path.basename(dir),
+    name,
+    environment,
     logDir,
     targetDir,
     watchDirs: () => [dir, ...logDirs(logDir), targetDir],
     refreshGit,
     selectDiff({ base: baseRef = null, head: headRef = null }) {
       if (!diff) return false;
-      base = createBaseResolver({ dir, env: parseEnv, ...diff, ref: baseRef, onChange });
+      if (baseRef?.startsWith(ENVIRONMENT_REF)) {
+        const picked = environments.find((e) => `${ENVIRONMENT_REF}${e.name}` === baseRef);
+        if (!picked) return false;
+        base = createEnvironmentResolver(picked);
+      } else {
+        base = createBaseResolver({ dir, env: parseEnv, ...diff, ref: baseRef, onChange });
+      }
       head = headRef ? createBaseResolver({ dir, env: parseEnv, ...diff, ref: headRef, onChange }) : null;
       onChange();
       return true;
     },
     buildDiff(side) {
       const resolver = side === 'head' ? (head ?? worktree) : side === 'base' ? base : null;
-      if (!resolver) return false;
+      if (!resolver?.build) return false;
       resolver.build();
       return true;
     },
@@ -93,7 +99,7 @@ export function createDbtSource({ projectDir, env = process.env, diff = null, ar
       const { merged, latest } = readLogs();
       const newest = Math.max(-Infinity, ...runs.map((r) => r.startedAt));
       followRun(runs.find((r) => r.startedAt === newest));
-      return { found, runs, manifest: current, log: merged, untracked: untrackedRun(runs, latest, newest), base: base?.read() ?? null, head: head?.read() ?? worktree?.read(current) ?? null, git };
+      return { found, runs, manifest: current, log: merged, untracked: untrackedRun(runs, latest, newest), base: base?.read() ?? null, head: head?.read() ?? worktree?.read(current) ?? null, git, environments: environments.map((e) => e.name) };
     }
   };
 }

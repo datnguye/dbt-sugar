@@ -1,5 +1,5 @@
 import { LINES, mascotSvg, roamOf } from './lib/mascot.js';
-import { barHtml, branchOptions, changeDetailHtml, changeListHtml, diffCountsHtml, countHtml, diffStatusHtml, doneOf, esc, filterChanges, fmtMs, impactHtml, logHtml, nextHtml, otelHintHtml, panels, phasesHtml, pick, pickAction, projectListHtml, promptText, riskHtml, runningHtml, runOptions, switcherHtml, staleFor, statusWord, tableHtml, tallyHtml, tipsHtml } from './lib/view.js';
+import { barHtml, branchOptions, changeDetailHtml, changeListHtml, diffCountsHtml, countHtml, diffStatusHtml, doneOf, environmentsHtml, esc, filterChanges, fmtMs, impactHtml, logHtml, nextHtml, otelHintHtml, ownerOf, panels, phasesHtml, pick, pickAction, projectListHtml, projectsOf, promptText, riskHtml, runningHtml, runOptions, switcherHtml, staleText, statusWord, tableHtml, tallyHtml, tipsHtml } from './lib/view.js';
 
 const ACTION_MS = 2400;
 const $ = (id) => document.getElementById(id);
@@ -54,12 +54,13 @@ function renderLive() {
 }
 
 function popupView(kind, project, run, p, now) {
+  const owner = ownerOf(ui.snapshot, project);
   if (kind === 'running') return [p.first, run ? tableHtml(p.firstHead, runningHtml(run, now)) : NO_RUN];
   if (kind === 'next') return [p.second, run ? `${tableHtml(p.secondHead, nextHtml(run))}<div class="risk">${riskHtml(run)}</div>` : NO_RUN];
   if (kind === 'tips') return ['Suggestions', tipsHtml(project?.suggestions ?? [], true)];
-  if (kind === 'projects') return [`Projects (${ui.snapshot.projects.length})`, projectListHtml(ui.snapshot.projects, project?.dir, ui.projectQuery)];
-  if (kind === 'change') return ['Diff detail', `<div class="detail">${changeDetailHtml(selectedChange(project))}</div>`];
-  if (kind === 'impact') return ['Impact', project?.diff?.result ? `<div class="detail">${impactHtml(project.diff.result)}</div>` : '<div class="empty">No diff yet.</div>'];
+  if (kind === 'projects') return [`Projects (${projectsOf(ui.snapshot).length})`, projectListHtml(projectsOf(ui.snapshot), project?.dir, ui.projectQuery)];
+  if (kind === 'change') return ['Diff detail', `<div class="detail">${changeDetailHtml(selectedChange(owner))}</div>`];
+  if (kind === 'impact') return ['Impact', owner?.diff?.result ? `<div class="detail">${impactHtml(owner.diff.result)}</div>` : '<div class="empty">No diff yet.</div>'];
   return ['dbt log · UTC', `<div class="log">${logHtml(run?.log ?? [], ui.filter)}</div>`];
 }
 
@@ -128,8 +129,15 @@ function render() {
   const picked = pick(snapshot, ui.projectDir, ui.runKey);
   document.body.classList.toggle('busy', snapshot.projects.some((p) => p.runs.some((r) => r.status === 'running')));
   const project = picked?.project ?? null;
-  setHtml('where', switcherHtml(project, snapshot.projects));
-  $('where').title = project?.dir ?? '';
+  const owner = ownerOf(snapshot, project);
+  setHtml('where', switcherHtml(owner, projectsOf(snapshot)));
+  $('where').title = owner?.dir ?? '';
+  const environments = environmentsHtml(snapshot.projects, project?.dir);
+  $('envs').hidden = !environments || ui.tab === 'diff';
+  setHtml('envs', environments);
+  const place = project?.environment ? `${project.environment} · ` : '';
+  $('log-source').textContent = `${place}logs/dbt.log · UTC`;
+  $('reading').textContent = `${place}Reading logs/otel*.jsonl · logs/dbt.log · target/manifest.json`;
   setHtml('run-select', runOptions(project, picked?.run?.key));
   $('run-pick').hidden = (project?.runs.length ?? 0) < 2;
   const hint = otelHintHtml(project);
@@ -142,8 +150,8 @@ function render() {
   if (pinned) log.scrollTop = log.scrollHeight;
   const run = picked?.run;
   const p = panels(run);
-  renderTabs(project);
-  renderDiff(project);
+  renderTabs(owner);
+  renderDiff(owner);
   renderPopup(project, run, p, now);
   $('rn').textContent = p.first;
   $('nx').textContent = p.second;
@@ -161,10 +169,10 @@ function render() {
   setText('target', [run.target && `target ${run.target}`, run.threads && `${run.threads} threads`].filter(Boolean).join(' · '));
   setText('version', run.version && `dbt ${run.version}`);
   const end = run.endedAt ?? now;
-  const stale = staleFor(run, now);
+  const stale = staleText(run, now, project.environment);
   $('when').className = stale ? 'stale' : 'muted';
   $('when').textContent = stale
-    ? `no new events for ${fmtMs(stale)}: dbt may have been stopped`
+    ? stale
     : `${run.status === 'running' ? 'started' : run.status === 'success' ? 'finished' : 'failed'} · ${new Date(run.startedAt).toLocaleTimeString()} · ${run.status === 'running' ? 'elapsed' : 'took'} ${fmtMs(end - run.startedAt)}`;
   setHtml('phases', phasesHtml(run, now));
   setHtml('bar', barHtml(run));
@@ -269,7 +277,7 @@ document.addEventListener('click', (event) => {
     const picked = pick(ui.snapshot, ui.projectDir, ui.runKey);
     const project = picked?.project ?? ui.snapshot?.projects[0];
     if (!project) return;
-    copyTo($('copy'), promptText(project, project.suggestions), 'Copy as prompt');
+    copyTo($('copy'), promptText(project, project.suggestions, ownerOf(ui.snapshot, project)), 'Copy as prompt');
   }
 });
 
@@ -277,7 +285,7 @@ const TOKEN = document.querySelector('meta[name="sugar-token"]').content;
 
 function post(body) {
   const project = pick(ui.snapshot, ui.projectDir, ui.runKey)?.project ?? ui.snapshot.projects[0];
-  return fetch('/api/diff', { method: 'POST', headers: { 'content-type': 'application/json', 'x-sugar-token': TOKEN }, body: JSON.stringify({ project: project.dir, ...body }) });
+  return fetch('/api/diff', { method: 'POST', headers: { 'content-type': 'application/json', 'x-sugar-token': TOKEN }, body: JSON.stringify({ project: ownerOf(ui.snapshot, project).dir, ...body }) });
 }
 
 document.addEventListener('input', (event) => {
@@ -320,5 +328,5 @@ events.addEventListener('error', () => {
 });
 events.addEventListener('state', (e) => onState(JSON.parse(e.data)));
 setInterval(() => {
-  if (pick(ui.snapshot, ui.projectDir, ui.runKey)?.run.status === 'running') render();
+  if (pick(ui.snapshot, ui.projectDir, ui.runKey)?.run?.status === 'running') render();
 }, 1000);

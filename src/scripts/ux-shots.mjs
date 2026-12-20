@@ -44,6 +44,7 @@ async function popup(page, label, open) {
 const browser = await chromium.launch();
 const server = await playground(4399);
 const empty = await playground(4398, ['--empty']);
+const envs = await playground(4397, ['--envs']);
 
 try {
   for (const [label, viewport] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844 }]]) {
@@ -75,6 +76,14 @@ try {
     await page.locator('#pop-body .proj-row').first().click();
     await page.locator('[data-build="base"]').waitFor();
     await shot(page, `${label}-12-diff-missing`);
+    await page.goto('about:blank');
+    await page.goto('http://127.0.0.1:4397/');
+    await page.locator('#envs button').last().click();
+    await shot(page, `${label}-13-environment`, { fullPage: label === 'phone' });
+    await page.getByRole('tab', { name: /Diff/ }).click();
+    await page.locator('#diff-base').selectOption('env:PROD');
+    await page.locator('#diff-status').getByText('The base is what PROD last ran').waitFor();
+    await shot(page, `${label}-14-diff-environment`, { fullPage: label === 'phone' });
     await context.close();
   }
 
@@ -104,6 +113,7 @@ try {
   await browser.close();
   server.kill('SIGINT');
   empty.kill('SIGINT');
+  envs.kill('SIGINT');
 }
 
 fs.writeFileSync(path.join(out, 'console-errors.txt'), errors.join('\n'));

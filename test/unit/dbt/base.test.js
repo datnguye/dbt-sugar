@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { artifactsDir, createBaseResolver, createWorktreeResolver, defaultRefs, gitInfo, parseAt, REF, resolveRef } from '../../../src/dbt/base.js';
+import { artifactsDir, createBaseResolver, createEnvironmentResolver, createWorktreeResolver, defaultRefs, gitInfo, parseAt, REF, resolveRef } from '../../../src/dbt/base.js';
 import { parseManifest } from '../../../src/dbt/manifest.js';
 import { FIXTURE, tempDir, writeFile } from '../../helpers/fixture.js';
 
@@ -228,4 +228,13 @@ test('a re-parse that fails does not reuse the previous manifest', async (t) => 
   mode = 'fail';
   await resolver.build();
   assert.equal(resolver.read(null).status, 'error');
+});
+
+test('an environment resolver reads the synced manifest, or names the missing file', (t) => {
+  const dir = tempDir(t);
+  const resolver = createEnvironmentResolver({ name: 'PROD', dir });
+  const file = path.join(dir, 'target', 'manifest.json');
+  assert.deepEqual(resolver.read(), { ref: 'env:PROD', sha: null, out: null, warning: null, status: 'error', error: `PROD has no readable ${file}; sync its target/ folder`, manifest: null });
+  writeFile(file, MANIFEST);
+  assert.deepEqual([resolver.read().status, resolver.read().manifest.project], ['ready', 'jaffle_shop']);
 });

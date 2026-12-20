@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createSnapshotBuilder } from '../core/builder.js';
 import { sugarHome } from '../core/home.js';
-import { REF } from '../dbt/base.js';
+import { ENVIRONMENT_REF, REF } from '../dbt/base.js';
 import { createDbtSource } from '../dbt/source.js';
 import { createServer } from '../server/http.js';
 import { createWatcher } from '../server/watch.js';
@@ -47,6 +47,10 @@ export function runDbt(command, { cwd, env, logDir, spawn = spawnProcess, now = 
   return child;
 }
 
+function validBase(ref) {
+  return validRef(ref) || (typeof ref === 'string' && ref.startsWith(ENVIRONMENT_REF));
+}
+
 function validRef(ref) {
   return ref === null || (typeof ref === 'string' && REF.test(ref));
 }
@@ -55,13 +59,17 @@ export function applySelection(sources, { project, action = 'select', side = nul
   const source = sources.find((s) => s.dir === project);
   if (!source) return false;
   if (action === 'build') return source.buildDiff(side);
-  if (action !== 'select' || !validRef(base) || !validRef(head)) return false;
+  if (action !== 'select' || !validBase(base) || !validRef(head)) return false;
   return source.selectDiff({ base, head });
 }
 
 export async function start(options, { env = process.env, log = console.log, open = openBrowser, spawn = spawnProcess, store = openStore, now = Date.now } = {}) {
   const diff = options.diff && { ...options.diff, cacheDir: path.join(sugarHome(env), 'base') };
-  const sources = options.projectDirs.map((projectDir) => createDbtSource({ projectDir, env, diff, archiveRoot: path.join(sugarHome(env), 'runs'), onChange: () => refresh() }));
+  const { environments = [] } = options;
+  const { DBT_LOG_PATH: _logs, DBT_TARGET_PATH: _target, ...plainEnv } = env;
+  const shared = { archiveRoot: path.join(sugarHome(env), 'runs'), onChange: () => refresh() };
+  const projects = options.projectDirs.map((projectDir) => createDbtSource({ ...shared, projectDir, env, diff, environments }));
+  const sources = [...projects, ...environments.map(({ name, dir }) => createDbtSource({ ...shared, projectDir: dir, env: plainEnv, environment: name, name: projects[0].name }))];
   const history = await store({ env });
   const builder = createSnapshotBuilder({ sources, store: history, now });
   const server = createServer({ publicDir: WEB_DIR, token: crypto.randomBytes(16).toString('hex'), onSelect: (body) => applySelection(sources, body) });
@@ -92,7 +100,7 @@ export async function start(options, { env = process.env, log = console.log, ope
   });
   const url = `http://${options.host === '::1' ? '[::1]' : options.host}:${port}/`;
   log(`🍬 dbt sugar is open at ${url}`);
-  for (const source of sources) log(`   watching ${source.name}: ${source.logDir}`);
+  for (const source of sources) log(`   watching ${source.environment ?? source.name}: ${source.logDir}`);
   log(history ? `   history: ${history.file}` : '   history: off (DuckDB unavailable)');
   if (options.open) open(url);
   const app = { url, port, exitCode: null, refresh };

@@ -183,7 +183,7 @@ const FLOWS = [
     nodes: [
       { id: 'term', x: 90, y: 270, t: '$ sugar', s: 'your terminal' },
       { id: 'cli', x: 290, y: 270, t: 'cli/start.js', s: 'parse flags, wire' },
-      { id: 'src', x: 520, y: 80, t: 'dbt sources', s: 'one per -d project' },
+      { id: 'src', x: 520, y: 80, t: 'dbt sources', s: 'one per -d and --env' },
       { id: 'store', x: 520, y: 200, t: 'history store', s: 'DuckDB' },
       { id: 'home', x: 790, y: 140, t: '~/.dbt-sugar', s: 'history · runs · base' },
       { id: 'builder', x: 520, y: 330, t: 'snapshot builder', s: 'core' },
@@ -194,7 +194,7 @@ const FLOWS = [
     ],
     steps: [
       { from: 'term', to: 'cli', tag: 'argv', text: 'You run sugar, maybe with a few -d project folders. A bad flag exits with code 2 and --help prints the usage.' },
-      { from: 'cli', to: 'src', tag: 'createDbtSource', text: 'Each project gets a source: where its logs/ and target/ live, honouring DBT_LOG_PATH and DBT_TARGET_PATH.' },
+      { from: 'cli', to: 'src', tag: 'createDbtSource', text: 'Each project gets a source: where its logs/ and target/ live, honouring DBT_LOG_PATH and DBT_TARGET_PATH. Each --env folder gets one too, read the same way but without git or dbt.' },
       { from: 'src', to: 'home', tag: 'runs/', text: 'Archived invocations come back from ~/.dbt-sugar/runs, so the last 10 runs show even after logs/ is cleaned.' },
       { from: 'cli', to: 'store', tag: 'import', text: 'History opens. DuckDB is imported on demand; if it can\'t load, Live still works.' },
       { from: 'cli', to: 'builder', tag: 'wire', text: 'The snapshot builder gets every source and the history store.' },
@@ -218,7 +218,7 @@ const FLOWS = [
     steps: [
       { from: 'dbt', to: 'files', tag: 'append', text: 'dbt appends OTel spans (invocation, phase, node) to otel.jsonl and human lines to dbt.log.' },
       { from: 'files', to: 'watcher', tag: 'change', text: 'fs.watch fires (debounced 150 ms), or the 2-second tick comes round.' },
-      { from: 'watcher', to: 'readers', tag: 'read()', text: 'The OTel reader reads only the bytes after its offset and groups records by trace. The log reader splits dbt.log at each ==== time | invocation ==== header.' },
+      { from: 'watcher', to: 'readers', tag: 'read()', text: 'The OTel reader reads only the bytes after its offset (or the whole file again when another log took its place) and groups records by trace. The log reader splits dbt.log at each ==== time | invocation ==== header.' },
       { from: 'readers', to: 'builder', tag: 'runs', text: 'Each run becomes a view: phases, counts, running now, up next from the last run\'s order or the manifest DAG, and what an error blocks.' },
       { from: 'builder', to: 'builder', text: 'Suggestions come from the run, the manifest and history: errors with fixes, grouped warnings, untested models, flaky tests.' },
       { from: 'builder', to: 'server', tag: 'snapshot', text: 'The new snapshot is compared with the last one, ignoring the clock. If nothing changed, nothing is sent.' },
@@ -239,7 +239,7 @@ const FLOWS = [
     ],
     steps: [
       { from: 'run', to: 'source', tag: 'status', text: 'An invocation ends (its OTel span closes) and the source archives it once.' },
-      { from: 'target', to: 'source', tag: 'invocation_id', text: 'manifest.json and run_results.json are copied only when their invocation_id matches, so a later run never overwrites an older one\'s artifacts.' },
+      { from: 'target', to: 'source', tag: 'invocation_id', text: 'manifest.json and run_results.json are copied only when their invocation_id matches, so a later run never overwrites an older one\'s artifacts. Files a sync brings later are added then.' },
       { from: 'log', to: 'source', tag: 'slice', text: 'Only this invocation\'s part of dbt.log is kept: from its header to the next one.' },
       { from: 'source', to: 'dir', tag: 'run.json', text: 'Everything lands in its own folder. Beyond 10 invocations per project, the oldest folder goes.' },
       { from: 'source', to: 'db', tag: 'saveRun', text: 'The run and its nodes go into DuckDB for durations, up-next order and flaky tests; it also keeps 10 per project.' },
@@ -266,7 +266,7 @@ const FLOWS = [
       { from: 'source', to: 'git', tag: 'worktree add', text: 'git adds a detached worktree of that commit in a temp folder, with dbt_packages linked in, so your checkout is never touched.' },
       { from: 'git', to: 'parse', tag: 'parse', text: 'dbt parse runs there with the profiles dir and target of your last run (or DBT_PROFILES_DIR / DBT_TARGET if you set them).' },
       { from: 'parse', to: 'cache', tag: 'manifest.json', text: 'The manifest lands in ~/.dbt-sugar/base/<sha>/, and the worktree is removed. The same commit is never parsed twice.' },
-      { from: 'cache', to: 'core', tag: 'base', text: 'The base manifest meets the compare side: target/manifest.json, a parse of another branch, or sugar\'s parse of the working tree.' },
+      { from: 'cache', to: 'core', tag: 'base', text: 'The base manifest meets the compare side: target/manifest.json, a parse of another branch, or sugar\'s parse of the working tree. Pick an environment as the base and its synced manifest is used as is.' },
       { from: 'core', to: 'page', tag: 'changes', text: 'Added, modified and removed nodes, breaking changes (contracts, columns, materialization), what sits downstream, a review checklist and a dbt build --select command.' }
     ]
   }

@@ -41,6 +41,7 @@ Requires Node.js 22+ and dbt v2 (Fusion).
 sugar -- dbt build --select +orders   # run dbt and watch it at http://127.0.0.1:4322
 sugar                                  # watch runs started elsewhere in this project
 sugar -d ./project_a -d ./project_b    # several projects; switch between them from the header
+sugar --env UAT=./synced/uat --env PROD=./synced/prod   # plus what UAT and PROD last ran
 ```
 
 Sugar follows a run through dbt's OTel log, which dbt writes only when asked. `sugar -- dbt …` asks for you; for runs you start yourself, ask once in your shell profile:
@@ -50,6 +51,8 @@ export DBT_OTEL_FILE_NAME=otel.jsonl   # or per run: dbt build --otel-file-name 
 ```
 
 A plain `dbt build` without it still lands in the log panel, and the page tells you it couldn't follow the rest. Running several dbt processes at once (hello, agents)? Give each its own `DBT_LOG_PATH` folder under `logs/`; `sugar -- dbt …` does that for you. The Diff tab needs whatever `dbt parse` needs (a profile), reusing the profiles dir and target of your last run. `sugar --help` lists every option.
+
+**UAT and PROD** are just folders: set `DBT_OTEL_FILE_NAME=otel.jsonl` in those jobs, let CI or your bucket sync copy their `logs/` and `target/` to your machine, and point `--env` at them. The header gets a button per environment, colored by its worst news, and the Diff tab can use PROD as the base, so you learn what your branch breaks there before PROD does. Sugar never connects to anything; it just reads the mail.
 
 Sugar never writes to your project. History and the last 10 invocations of each project live under `~/.dbt-sugar` (or `$DBT_SUGAR_HOME`), metadata and dbt's own artifacts only. Nothing leaves your machine.
 

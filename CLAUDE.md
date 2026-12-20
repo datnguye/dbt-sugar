@@ -9,7 +9,7 @@ A Node.js CLI (`sugar`, npm package `dbt-sugar`) that serves a local web page wa
 
 | Command | What it does |
 |---|---|
-| `npm run playground` | Two git-backed dbt projects replaying real dbt v2 runs, with past invocations; opens the page. `--loop`, `--frozen`, `--empty`, `--port`, `--no-open` |
+| `npm run playground` | Two git-backed dbt projects replaying real dbt v2 runs, with past invocations; opens the page. `--loop`, `--frozen`, `--empty`, `--envs` (jaffle with UAT and PROD), `--port`, `--no-open` |
 | `npm start -- -d <project>` | The real thing against a dbt project (`-- dbt build …` to run dbt through sugar) |
 | `npm run check` | Syntax check, one-dependency guard, no-outbound-network guard, layering, mirrored tests |
 | `npm test` | Unit and e2e tests (`node:test`), with 100% coverage enforced on `src/**` (bin, scripts and `web/app.js` excluded) |

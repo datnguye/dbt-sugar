@@ -142,3 +142,40 @@ test('the project switcher scales: one line in the header, a searchable list in 
   await expect(page.locator('[data-build="base"]')).toHaveText('Generate');
   await expect(page.locator('#diff-build-cmd')).toContainText('dbt parse --target-path ');
 });
+
+test('environments sit next to the project: switch to PROD, then use it as the Diff base', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('http://127.0.0.1:4379/');
+  const envs = page.locator('#envs button');
+  await expect(envs).toHaveText([/local/, /UAT passed/, /PROD failed/]);
+  await expect(envs.first()).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#status')).toHaveText('RUNNING');
+  await expect(page.locator('#where')).not.toContainText('projects');
+  await envs.last().click();
+  await expect(envs.last()).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#status')).toHaveText('FAILED');
+  await expect(page.locator('#where')).toContainText('@feature/numeric-types');
+  await expect(page.locator('#log-source')).toHaveText('PROD · logs/dbt.log · UTC');
+  await page.getByRole('tab', { name: /Diff/ }).click();
+  await expect(page.locator('#envs')).toBeHidden();
+  await expect(page.locator('#diff-base')).toHaveValue('main');
+  await page.locator('#diff-base').selectOption('env:PROD');
+  await expect(page.locator('#diff-status')).toContainText('The base is what PROD last ran');
+  await expect(page.locator('#diff-base')).toHaveValue('env:PROD');
+  await expect(page.locator('#diff-list .change')).toHaveCount(3);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('tab', { name: 'Live' }).click();
+  for (const name of [/local/, /PROD/]) {
+    await envs.filter({ hasText: name }).click();
+    expect(await page.evaluate(() => document.body.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  }
+  await page.locator('#run-select').click({ trial: true });
+  const [picker, mascot] = await page.evaluate(() => ['#run-select', '#track'].map((s) => document.querySelector(s).getBoundingClientRect()).map((r) => ({ left: r.left, right: r.right })));
+  expect(picker.right).toBeLessThanOrEqual(mascot.left);
+});
+
+test('without environments the header has no environment buttons', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('#where')).toContainText('jaffle');
+  await expect(page.locator('#envs')).toBeHidden();
+});

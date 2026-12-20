@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { parseManifest } from '../../src/dbt/manifest.js';
 
 export const FIXTURE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'fixtures', 'jaffle');
+export const SUGAR = path.join(FIXTURE, '..', 'sugar');
 
 export function tempDir(t) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sugar-test-')));

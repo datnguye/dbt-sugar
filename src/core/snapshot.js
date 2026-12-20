@@ -35,6 +35,14 @@ function last(previous, id) {
   return node ? { ms: node.ms, outcome: node.outcome } : null;
 }
 
+export function worstState(runs) {
+  const oldestFirst = [...runs].sort((a, b) => a.startedAt - b.startedAt);
+  const newest = [...new Map(oldestFirst.map((run) => [run.rawCommand ?? run.command, run])).values()];
+  if (newest.some((run) => run.status === 'error' || countsOf(run).error)) return 'failed';
+  if (newest.some((run) => run.status === 'running')) return 'running';
+  return newest.length ? 'passed' : 'idle';
+}
+
 export function countsOf(run) {
   const counts = { success: 0, warn: 0, error: 0, skipped: 0, running: 0, queued: 0 };
   for (const node of run.nodes.values()) {

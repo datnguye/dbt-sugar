@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { createLogReader, parseLog } from '../../../src/dbt/logtail.js';
-import { FIXTURE, tempDir, writeFile } from '../../helpers/fixture.js';
+import { FIXTURE, SUGAR, tempDir, writeFile } from '../../helpers/fixture.js';
 
 const TEXT = [
   '  orphan continuation',
@@ -67,6 +67,17 @@ test('the reader follows appends, keeps headers however long the run, and restar
   assert.deepEqual([...reader.read().keys()], ['d']);
   fs.rmSync(file);
   assert.equal(reader.read().size, 0);
+});
+
+test('a longer log put in place of another is read from its start', (t) => {
+  const file = path.join(tempDir(t), 'dbt.log');
+  const reader = createLogReader(file);
+  fs.copyFileSync(path.join(SUGAR, 'logs', 'dbt.log'), file);
+  const [first] = reader.read().keys();
+  fs.copyFileSync(path.join(FIXTURE, 'logs', 'dbt.log'), file);
+  const ids = [...reader.read().keys()];
+  assert.equal(ids.includes(first), false);
+  assert.equal(ids.includes('01a1debb-736e-7cc2-8cea-197f353bfa6b'), true);
 });
 
 test('a first read of a huge log starts near the end and drops the cut line', (t) => {

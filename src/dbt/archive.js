@@ -13,20 +13,31 @@ export function deserializeRun(data) {
   return { ...data, nodes: new Map(data.nodes.map((n) => [n.id, n])) };
 }
 
-export function logSlice(text, invocationId) {
-  const lines = text.split('\n');
-  const start = lines.findIndex((l) => HEADER.exec(l)?.[1] === invocationId);
-  if (start === -1) return null;
-  const end = lines.findIndex((l, i) => i > start && HEADER.test(l));
-  return lines.slice(start, end === -1 ? undefined : end).join('\n');
+export function logSlices(text) {
+  const slices = new Map();
+  let current = null;
+  for (const line of text.split('\n')) {
+    const id = HEADER.exec(line)?.[2];
+    if (id) {
+      if (current) current.closed = true;
+      current = { lines: [], closed: false };
+      slices.set(id, current);
+    }
+    current?.lines.push(line);
+  }
+  return slices;
 }
 
-function readIfMatches(file, invocationId) {
+function stampOf(file) {
+  const stat = fs.statSync(file, { throwIfNoEntry: false });
+  return stat ? `${stat.mtimeMs}:${stat.size}` : null;
+}
+
+function readInvocation(file) {
   try {
-    const text = fs.readFileSync(file, 'utf8');
-    return JSON.parse(text).metadata?.invocation_id === invocationId ? text : null;
+    return JSON.parse(fs.readFileSync(file, 'utf8')).metadata?.invocation_id;
   } catch {
-    return null;
+    return undefined;
   }
 }
 
@@ -44,9 +55,42 @@ function folders(dir) {
 export function createArchive({ root, project, keep = KEEP_RUNS }) {
   const dir = path.join(root, path.resolve(project).replace(/[^A-Za-z0-9]+/g, '_'));
   const saved = new Set();
+  const artifacts = new Map();
+  const triedLogs = new Map();
+  const closedLogs = new Set();
+  let lastLog = {};
 
   function prune() {
     for (const name of folders(dir).slice(keep)) fs.rmSync(path.join(dir, name), { recursive: true, force: true });
+  }
+
+  function invocationOf(file) {
+    const stamp = stampOf(file);
+    if (artifacts.get(file)?.stamp !== stamp) artifacts.set(file, { stamp, id: stamp ? readInvocation(file) : undefined });
+    return artifacts.get(file).id;
+  }
+
+  function addMissing(run, folder, { targetDir, logFile }) {
+    for (const name of ARTIFACTS) {
+      const [from, to] = [path.join(targetDir, name), path.join(folder, name)];
+      if (!fs.existsSync(to) && invocationOf(from) === run.invocationId) fs.copyFileSync(from, to);
+    }
+    addLog(run, path.join(folder, 'dbt.log'), logFile);
+  }
+
+  function addLog(run, to, logFile) {
+    const stamp = stampOf(logFile);
+    if (!stamp || closedLogs.has(run.id) || triedLogs.get(run.id) === stamp) return;
+    triedLogs.set(run.id, stamp);
+    if (lastLog.file !== logFile || lastLog.stamp !== stamp) lastLog = { file: logFile, stamp, slices: logSlices(fs.readFileSync(logFile, 'utf8')) };
+    const slice = lastLog.slices.get(run.invocationId);
+    if (!slice) return;
+    if (slice.closed) closedLogs.add(run.id);
+    const log = slice.lines.join('\n');
+    const archived = fs.statSync(to, { throwIfNoEntry: false })?.size ?? 0;
+    if (Buffer.byteLength(log) <= archived) return;
+    fs.writeFileSync(to, log);
+    run.log = parseLog(log, Infinity);
   }
 
   return {
@@ -66,19 +110,17 @@ export function createArchive({ root, project, keep = KEEP_RUNS }) {
       }
       return runs;
     },
-    save(run, { targetDir, logFile }) {
-      if (saved.has(run.id) || run.status === 'running') return false;
-      saved.add(run.id);
+    save(run, files) {
+      if (run.status === 'running') return false;
       const folder = path.join(dir, `${run.startedAt}-${run.id}`);
+      if (saved.has(run.id)) {
+        if (fs.existsSync(folder)) addMissing(run, folder, files);
+        return false;
+      }
+      saved.add(run.id);
       fs.mkdirSync(folder, { recursive: true });
       fs.writeFileSync(path.join(folder, 'run.json'), JSON.stringify(serializeRun(run)));
-      for (const name of ARTIFACTS) {
-        const text = readIfMatches(path.join(targetDir, name), run.invocationId);
-        if (text) fs.writeFileSync(path.join(folder, name), text);
-      }
-      const log = fs.existsSync(logFile) ? logSlice(fs.readFileSync(logFile, 'utf8'), run.invocationId) : null;
-      if (log) fs.writeFileSync(path.join(folder, 'dbt.log'), log);
-      run.log = log ? parseLog(log, Infinity) : [];
+      addMissing(run, folder, files);
       prune();
       return true;
     }

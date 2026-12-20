@@ -39,7 +39,7 @@ test('DBT_LOG_PATH and DBT_TARGET_PATH move the folders it reads; no diff means 
   const source = createDbtSource({ projectDir: FIXTURE, env: { DBT_LOG_PATH: 'other-logs', DBT_TARGET_PATH: '/abs/target' } });
   assert.equal(source.logDir, path.join(FIXTURE, 'other-logs'));
   assert.equal(source.targetDir, '/abs/target');
-  assert.deepEqual(source.read(), { found: false, runs: [], manifest: null, log: new Map(), untracked: null, base: null, head: null, git: null });
+  assert.deepEqual(source.read(), { found: false, runs: [], manifest: null, log: new Map(), untracked: null, base: null, head: null, git: null, environments: [] });
   assert.equal(source.selectDiff({ base: 'main' }), false);
   assert.equal(source.buildDiff('base'), false);
   assert.equal(createDbtSource({ projectDir: FIXTURE }).logDir, path.resolve(FIXTURE, process.env.DBT_LOG_PATH || 'logs'));
@@ -136,11 +136,9 @@ test('a newer dbt.log invocation without an OTel run is reported as untracked', 
   assert.equal(source.read().untracked.invocationId, 'manual');
   const sub = path.join(dir, 'logs', 'sugar-1', 'dbt.log');
   writeFile(sub, '==================== 2026-11-15T13:30:00Z | later ====================\n10:00:00.000000 [info ]: dbt 2.0.11\n');
-  fs.utimesSync(sub, new Date(), new Date(Date.now() + 60000));
   assert.equal(source.read().untracked.invocationId, 'later');
   fs.rmSync(sub);
-  fs.utimesSync(log, 0, 0);
-  fs.appendFileSync(path.join(dir, 'logs', 'otel.jsonl'), '');
+  writeFile(log, '==================== 2026-11-14T00:00:00Z | copied-later ====================\n');
   assert.equal(createDbtSource({ projectDir: dir, env: {} }).read().untracked, null);
 });
 
@@ -161,4 +159,22 @@ test('the diff parse reuses the profiles dir and target of the latest run unless
   own.buildDiff('head');
   await tick();
   assert.deepEqual([parses[1].DBT_PROFILES_DIR, parses[1].DBT_TARGET], ['/mine', 'dev']);
+});
+
+test('an environment can be the diff base: its manifest is read, never built', (t) => {
+  const prod = tempDir(t);
+  const source = createDbtSource({ projectDir: FIXTURE, env: {}, environments: [{ name: 'PROD', dir: prod }], diff: { cacheDir: tempDir(t), exec: fakeGit() } });
+  assert.equal(source.selectDiff({ base: 'env:UAT' }), false);
+  assert.equal(source.selectDiff({ base: 'env:PROD' }), true);
+  assert.deepEqual(source.read().environments, ['PROD']);
+  assert.match(source.read().base.error, /PROD has no readable .*manifest\.json/);
+  writeFile(path.join(prod, 'target', 'manifest.json'), fs.readFileSync(path.join(FIXTURE, 'base', 'manifest.json'), 'utf8'));
+  const { base } = source.read();
+  assert.deepEqual([base.status, base.ref, base.sha, base.out, base.manifest.project], ['ready', 'env:PROD', null, null, 'jaffle_shop']);
+  assert.equal(source.buildDiff('base'), false);
+});
+
+test('a source can carry an environment and the name of its project', () => {
+  const source = createDbtSource({ projectDir: FIXTURE, env: {}, name: 'shop', environment: 'PROD' });
+  assert.deepEqual([source.name, source.environment], ['shop', 'PROD']);
 });
